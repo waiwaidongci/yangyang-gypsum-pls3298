@@ -18,3 +18,5 @@ class RunInfo(BaseModel):
     status: RunStatus
     settings: dict
     decision: str | None
+    version: int | None = None
+    label_gate: str | None = None

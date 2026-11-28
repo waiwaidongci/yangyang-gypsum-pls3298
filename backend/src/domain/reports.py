@@ -79,18 +79,52 @@ def calibration_tables(path: PLSPath, count: int) -> list[dict]:
 
 def handoff_tables(summary: list[dict], holdout: list[dict], pending: list[dict], count: int) -> list[dict]:
     trace_labels = {"id": "试条编号", "batch_id": "制板批号", "predicted_mpa": "估计抗折（MPa）",
-                    "outside_features": "超出训练范围的字段"}
+                    "outside_features": "超出训练范围的字段", "label_uncertain": "标签待定"}
     scores = {f"score_{index}": f"潜变量 {index} 得分" for index in range(1, count + 1)}
     return [
         table("pending_estimates", "待测试条及实测优先顺序", {
             "position": "交接顺序", **trace_labels, "priority": "实测优先级（1最高）", "action": "实测安排", **scores,
         }, pending),
         table("holdout_errors", "独立批抗折误差", {
-            "scope": "汇总层级", "batch_id": "留出制板批", "strips": "试条数", "rmse_mpa": "RMSE（MPa）",
-            "mae_mpa": "MAE（MPa）", "bias_mpa": "平均估计偏差（MPa）",
+            "scope": "汇总层级", "batch_id": "留出制板批", "strips": "试条数", "unlabeled_strips": "标签缺失条数",
+            "rmse_mpa": "RMSE（MPa）", "mae_mpa": "MAE（MPa）", "bias_mpa": "平均估计偏差（MPa）",
             "baseline_rmse_mpa": "训练均值基线 RMSE（MPa）", "outside_strips": "读数越界条数",
         }, summary),
         table("holdout_predictions", "独立批逐条抗折对照", {
             **trace_labels, "actual_mpa": "实测抗折（MPa）", "error_mpa": "估计减实测（MPa）", **scores,
         }, holdout),
+    ]
+
+
+def label_tables(layout: dict, bounds: list[dict], basis: dict) -> list[dict]:
+    layout_rows = [{"kind": "unlabeled", "strip_id": strip_id, "target_id": ""}
+                   for strip_id in layout["unlabeled"]]
+    layout_rows += [{"kind": "allowed", "strip_id": left, "target_id": right}
+                    for left, right in layout["allowed"]]
+    layout_rows += [{"kind": "forbidden", "strip_id": left, "target_id": right}
+                    for left, right in layout["forbidden"]]
+    basis_rows = [{
+        "gate": basis["gate"], "feasible": basis["feasible"],
+        "batch_count": basis["batch_count"], "unlabeled_strips": basis["unlabeled_strips"],
+        "min_reduction_mpa2": basis["min_reduction_mpa2"],
+        "max_reduction_mpa2": basis["max_reduction_mpa2"],
+    }]
+    return [
+        table("label_layout", "标签缺失与候选关系", {
+            "kind": "关系类型（unlabeled=标签缺失，allowed=放宽候选，forbidden=排除）",
+            "strip_id": "试条编号", "target_id": "对应实测试条编号（仅关系行）",
+        }, layout_rows),
+        table("label_bounds", "各制板批均方误差降幅上下限", {
+            "scope": "汇总层级", "batch_id": "制板批号", "strips": "试条数",
+            "unlabeled_strips": "标签缺失条数", "pairings": "允许配法数（超过计数上限留空）",
+            "baseline_mse_mpa2": "训练均值基线 MSE（MPa²）",
+            "min_mse_mpa2": "模型 MSE 下限（MPa²）", "max_mse_mpa2": "模型 MSE 上限（MPa²）",
+            "min_reduction_mpa2": "均方误差降幅下限（MPa²）", "max_reduction_mpa2": "均方误差降幅上限（MPa²）",
+            "feasible": "能否配齐", "gate": "下载闸门（pass 可下载，hold 暂扣）",
+        }, bounds),
+        table("label_basis", "标签配对闸门依据", {
+            "gate": "总体闸门", "feasible": "全部批能否配齐", "batch_count": "留出批数",
+            "unlabeled_strips": "标签缺失条数", "min_reduction_mpa2": "总体最小降幅（MPa²）",
+            "max_reduction_mpa2": "总体最大降幅（MPa²）",
+        }, basis_rows),
     ]

@@ -1,19 +1,22 @@
 """Domain entry points used by the catalog, seed script and background worker."""
 
-from .evaluation import holdout_diagnostics, pending_queue, trace_prediction
+from .evaluation import holdout_diagnostics, label_bounds, pending_queue, trace_prediction
 from .fixtures import demo_rows
+from .labels import assert_feasible_layout, PairingInfeasible
 from .pls import fit_path
 from .records import normalize_rows, predictors, strengths
-from .reports import calibration_tables, handoff_tables, selection_tables
+from .reports import calibration_tables, handoff_tables, label_tables, selection_tables
 from .selection import select_components
 from .settings import SPEC, parse_settings
 
 __all__ = ["SPEC", "demo_rows", "normalize_rows", "analyze"]
 
 
-def analyze(rows: list[dict], settings: dict) -> dict:
+def analyze(rows: list[dict], settings: dict, layout: dict | None = None) -> dict:
     maximum, threshold = parse_settings(settings)
     records = sorted(normalize_rows(rows), key=lambda row: (row["batch_id"], row["id"]))
+    layout = assert_feasible_layout(records, layout or {})
+    unlabeled = frozenset(layout["unlabeled"])
     train = [row for row in records if row["split"] == "train"]
     holdout = [row for row in records if row["split"] == "holdout"]
     pending = [row for row in records if row["split"] == "pending"]
@@ -21,7 +24,10 @@ def analyze(rows: list[dict], settings: dict) -> dict:
     model = fit_path(predictors(train), strengths(train), selected.count)
     if model.components != selected.count:
         raise ValueError("全量训练数据无法重拟合已选分量，请核对各批次的测量与实测分布。")
-    summary, holdout_trace = holdout_diagnostics(holdout, model, selected.count)
+    summary, holdout_trace = holdout_diagnostics(holdout, model, selected.count, unlabeled)
+    bound_rows, basis = label_bounds(holdout, model, selected.count, layout)
+    if not basis["feasible"]:
+        raise PairingInfeasible("标签缺失试条无法在各自制板批内配成完整的一对一，请补充候选关系后重试。")
     queue, priority = pending_queue(trace_prediction(pending, model, selected.count), threshold)
     overall = summary[0]
     warnings = []
@@ -29,8 +35,15 @@ def analyze(rows: list[dict], settings: dict) -> dict:
         warnings.append("部分候选分量在至少一个训练折中不可提取，请查看逐折误差。")
     if overall["outside_strips"]:
         warnings.append(f'独立留出有 {overall["outside_strips"]} 条试条的读数超出训练范围，已保留在总体误差中。')
-    if overall["rmse_mpa"] >= overall["baseline_rmse_mpa"]:
+    if overall["rmse_mpa"] is not None and overall["rmse_mpa"] >= overall["baseline_rmse_mpa"]:
         warnings.append("独立留出 RMSE 未优于训练均值基线，请复核校准批覆盖范围。")
+    if basis["unlabeled_strips"]:
+        warnings.append(f'本次有 {basis["unlabeled_strips"]} 条留出试条标签缺失，'
+                        f'已按制板批内全部允许配法计算均方误差降幅上下限。')
+    if basis["gate"] != "pass":
+        offenders = [row["batch_id"] for row in basis["batches"] if row["gate"] != "pass"]
+        warnings.append("以下制板批的均方误差降幅下限不大于零，暂不可下载正式结果："
+                        + "、".join(offenders) + "。")
     if not pending:
         warnings.append("本次台账无待测试条。")
     return {
@@ -42,8 +55,14 @@ def analyze(rows: list[dict], settings: dict) -> dict:
             "独立留出 RMSE（MPa）": overall["rmse_mpa"],
             "独立留出均值基线 RMSE（MPa）": overall["baseline_rmse_mpa"],
             "训练抗折均值（MPa）": model.target_mean, "优先实测试条数": priority,
+            "标签配对闸门": basis["gate"],
+            "总体最小均方误差降幅（MPa²）": basis["min_reduction_mpa2"],
+            "总体最大均方误差降幅（MPa²）": basis["max_reduction_mpa2"],
         },
+        "label_gate": basis["gate"],
+        "label_basis": basis,
         "tables": [*handoff_tables(summary, holdout_trace, queue, selected.count),
+                   *label_tables(layout, bound_rows, basis),
                    *selection_tables(selected, candidates, folds), *calibration_tables(model, selected.count)],
         "warnings": warnings,
     }

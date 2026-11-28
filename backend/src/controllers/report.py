@@ -1,14 +1,23 @@
 from fastapi.responses import Response
 
+from src.models.dataset import Dataset
 from src.services.reviews import review_info
-from src.services.runs import export_table, get_run, run_info
+from src.services.runs import approval_stale, export_table, get_run, is_downloadable, run_info
 from src.utils.csv_files import write_rows
 
 
 def report_detail(session, run_id, actor):
     run, review = get_run(session, run_id, actor)
-    return {**run_info(run, review), 'result': run.result, 'error': run.error,
-            'review': review_info(review) if review else None}
+    dataset = session.get(Dataset, run.dataset_id)
+    stale = approval_stale(run, review, dataset)
+    info = None
+    if review is not None:
+        info = {**review_info(review), 'stale': stale}
+    return {**run_info(run, review, dataset), 'result': run.result, 'error': run.error,
+            'review': info,
+            'dataset_version': int(dataset.version) if dataset else None,
+            'stale_approval': stale,
+            'downloadable': is_downloadable(run, review, dataset)}
 
 
 def report_csv(session, run_id, key, actor):

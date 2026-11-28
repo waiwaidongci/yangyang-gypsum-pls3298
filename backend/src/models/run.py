@@ -1,4 +1,4 @@
-from sqlalchemy import JSON, ForeignKey, String, Text
+from sqlalchemy import JSON, ForeignKey, Integer, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.config.database import Base
@@ -16,3 +16,7 @@ class Run(Base):
     settings: Mapped[dict] = mapped_column(JSON)
     result: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     error: Mapped[str | None] = mapped_column(Text)
+    # Dataset correction version this run was queued for. Completion is fenced
+    # against the dataset's current version, so an out-of-order worker cannot
+    # overwrite the newest edition. NULL for pre-versioning runs.
+    version: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)

@@ -28,12 +28,14 @@ docker compose exec -T backend python -m scripts.seed_demo
 | 操作 | 接口 | 数据 |
 |---|---|---|
 | 查阅模板 | `GET /api/spec` | `columns` 按导入表头顺序列出，`settings` 提供默认值与边界 |
-| 导入试条 | `POST /api/datasets` | JSON 的 `name` 和 `csv`，其中 `csv` 为 UTF-8 CSV 全文 |
-| 查看台账 | `GET /api/datasets`、`GET /api/datasets/{id}` | 台账摘要、校验散列和分页试条数据 |
+| 导入试条 | `POST /api/datasets` | JSON 的 `name` 和 `csv`，其中 `csv` 为 UTF-8 CSV 全文；可选 `layout` 声明标签缺失与候选关系 |
+| 查看台账 | `GET /api/datasets`、`GET /api/datasets/{id}` | 台账摘要、校验散列、版本、标签布局和分页试条数据 |
+| 登记更正 | `POST /api/datasets/{id}/corrections` | `row_id` 加 `target_id`、`allow`、`forbid`、`flexural_mpa` 中一项或多项，提交后自动重算 |
+| 更正留痕 | `GET /api/datasets/{id}/corrections` | 各次更正的版本、类型、试条和载荷 |
 | 启动校准 | `POST /api/runs` | `dataset_id`、`label`、可选 `settings` |
-| 查看校准 | `GET /api/runs/{id}` | 等待 `completed`，在 `result` 中读摘要、指标及各表 |
-| 质量复核 | `POST /api/runs/{id}/review` | `decision` 为 `approved` 或 `rejected`，`note` 为复核意见 |
-| 下载表 | `GET /api/runs/{id}/export/{key}` | 复核批准后可下载，`key` 对应结果表标识 |
+| 查看校准 | `GET /api/runs/{id}` | 等待 `completed`，在 `result` 中读摘要、指标、各表及 `label_gate` |
+| 质量复核 | `POST /api/runs/{id}/review` | `decision` 为 `approved` 或 `rejected`，`note` 为复核意见；可带 `correction` 同步登记更正 |
+| 下载表 | `GET /api/runs/{id}/export/{key}` | 当前版本的复核批准且各留出批降幅下限大于零后可下载 |
 
 可在项目根生成完整的可重导演示 CSV。文件包含已测和待测分区，待测抗折一列为空。
 
@@ -45,6 +47,6 @@ docker compose exec -T backend python -c 'from src.domain.project import SPEC, d
 
 ## 后端开发
 
-使用 Python 3.11，在 `backend` 安装 `requirements.txt`。可用 `DATABASE_URL` 和 `REDIS_URL` 指向已有 PostgreSQL、Redis，分别启动 `uvicorn src.main:app --port 19432` 和 `python -m src.worker`。`backend/src/domain` 按录入校验、模拟台账、PLS 路径、分量选型、独立回测和交接导出分工。`backend/src/{routes,services,models}` 提供 API、业务状态与持久化，`backend/{scripts,migrations}` 提供种子数据和数据库启动初始化。
+使用 Python 3.11，在 `backend` 安装 `requirements.txt`。可用 `DATABASE_URL` 和 `REDIS_URL` 指向已有 PostgreSQL、Redis，分别启动 `uvicorn src.main:app --port 19432` 和 `python -m src.worker`。`backend/src/domain` 按录入校验、模拟台账、PLS 路径、分量选型、独立回测、标签配对和交接导出分工。`backend/src/{routes,services,models}` 提供 API、业务状态与持久化，`backend/{scripts,migrations}` 提供种子数据和数据库启动初始化。
 
-`backend/src/constants/workflow.py` 定义角色、运行状态和复核决定，分别用于路由授权、运行队列持久化和导出门槛。`train`、`holdout`、`pending` 由 `backend/src/domain/records.py` 校验，并用于 `project.py` 的分区编排。PLS1 生产计算使用 NumPy，随批次提供的 `test-artifacts/yangyang-gypsum-pls/tests/oracle.py` 使用 Krylov 子空间最小二乘独立核对。第三方依赖遵循各自许可证。
+`backend/src/constants/workflow.py` 定义角色、运行状态和复核决定，分别用于路由授权、运行队列持久化和导出门槛。`train`、`holdout`、`pending` 由 `backend/src/domain/records.py` 校验，并用于 `project.py` 的分区编排。`backend/src/domain/labels.py` 负责标签缺失布局与逐批一对一配法的均方误差上下限（两遍指派问题）。PLS1 生产计算使用 NumPy，随批次提供的 `test-artifacts/yangyang-gypsum-pls/tests/oracle.py` 使用 Krylov 子空间最小二乘独立核对。第三方依赖遵循各自许可证。
